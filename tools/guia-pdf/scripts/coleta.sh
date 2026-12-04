@@ -13,17 +13,19 @@
 #   fotos     foto principal e fachada (Street View) de cada alvo                      ~5 min
 #   casar     cruza alvos com o CNPJ (data de abertura, MEI)
 #   textos    motivos e abordagem de cada ficha (data/doc.json)
+#   clima     previsão hora a hora do sábado (Open-Meteo, sem chave) para a página do roteiro
 #   pdf       mede as fichas, pagina e gera out/guia.pdf + prévias em PNG (out/prev/)
 #
 # Rede necessária: www.google.com, maps.gstatic.com, www.gstatic.com, lh3–lh6.googleusercontent.com,
-# download.openstreetmap.fr, arquivos.receitafederal.gov.br.
+# download.openstreetmap.fr, arquivos.receitafederal.gov.br, api.open-meteo.com.
 # (overpass-api.de e download.geofabrik.de recusaram a conexão a partir da nuvem em 4/12/2026.)
 set -euo pipefail
 W=$(realpath -m "$1"); shift
-ETAPAS=("$@"); [ ${#ETAPAS[@]} -eq 0 ] && ETAPAS=(listas detalhes stats osm cnpj selecao rota fotos casar textos pdf)
+ETAPAS=("$@"); [ ${#ETAPAS[@]} -eq 0 ] && ETAPAS=(listas detalhes stats osm cnpj selecao rota fotos casar textos clima pdf)
 SC=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)          # tools/guia-pdf/scripts
 GP=$(dirname "$SC"); RP=$(dirname "$(dirname "$GP")")     # tools/guia-pdf e raiz do repositório
 MES=${CNPJ_MES:-2026-11}
+DIA=${DIA:-2026-12-05}    # o sábado do guia
 CENTRO_pedro="-16.7137,-49.2527"; CENTRO_atheneu="-16.7447,-49.2005"
 Q1=("salão de beleza" "barbearia" "clínica de estética" "dentista" "clínica" "academia" "pet shop")
 Q2=("restaurante" "lanchonete" "hamburgueria" "açaí" "padaria" "loja de roupas" "ótica")
@@ -79,6 +81,12 @@ roda() {
     py "$SC/cnpj_match.py" "$W/pdf/data/fotos.jsonl" "$W/cnpj/go" "$W/cnpj/zip/Cnaes.zip" "$W/pdf/data/cnpj.json" 2> "$W/log/cnpj_match.log" ;;
   textos)
     py "$SC/textos.py" "$W/pdf/data/rota.json" "$W/pdf/data/fotos.jsonl" "$W/pdf/data/fachada.jsonl" "$W/pdf/data/cnpj.json" "$W/pdf/data/doc.json" > "$W/log/textos.log" ;;
+  clima)
+    curl -sf "https://api.open-meteo.com/v1/forecast?latitude=-16.73&longitude=-49.23&hourly=temperature_2m,precipitation_probability,precipitation&daily=sunrise,sunset,temperature_2m_max,temperature_2m_min,precipitation_probability_max,precipitation_sum&timezone=America%2FSao_Paulo&start_date=$DIA&end_date=$DIA" > "$W/pdf/data/clima_bruto.json"
+    py -c 'import datetime, json, sys
+d = json.load(open(sys.argv[1]))
+d["consultado"] = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=-3))).strftime("%d/%m/%Y, %Hh%M")
+json.dump(d, open(sys.argv[2], "w"))' "$W/pdf/data/clima_bruto.json" "$W/pdf/data/clima.json" ;;
   pdf)
     rm -rf "$W/pdf/out/img" "$W/pdf/out/prev"; mkdir -p "$W/pdf/out/prev"
     py "$W/pdf/scripts/build.py" measure

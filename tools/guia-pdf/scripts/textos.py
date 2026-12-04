@@ -50,9 +50,9 @@ SEG_INFO = {
         gancho="Sábado é o dia mais cheio: não tomem o tempo deles. A dor é o horário vazio de terça e quarta e o cliente que falta sem avisar.",
         mostrar="Mostrem em 1 minuto um link de agenda com lembrete no WhatsApp. Peçam só o WhatsApp do dono e um horário na terça ou quarta.",
         pergunta="Quantos horários ficam vazios na terça e na quarta?"),
-    "noite": dict(rotulo="Hamburguerias, pizzarias e espetinhos", oferta="Cardápio e pedido direto no WhatsApp, com atendente automático + link de pedido no Google",
+    "noite": dict(rotulo="Lanches, pizzas e comida da noite", oferta="Cardápio e pedido direto no WhatsApp, com atendente automático + link de pedido no Google",
         gancho="Pedido que chega pelo aplicativo de entrega paga comissão. Pedido direto pelo WhatsApp, com cardápio e resposta automática, fica com a margem inteira.",
-        mostrar="Abram o perfil no Maps e mostrem que não há link de pedido nem cardápio; comparem com uma hamburgueria que tem.",
+        mostrar="Abram o perfil no Maps e mostrem que não há link de pedido nem cardápio; comparem com um concorrente do bairro que tem.",
         pergunta="Quanto do movimento hoje vem pelo aplicativo de entrega?"),
     "padaria": dict(rotulo="Padarias, confeitarias e pamonharias", oferta="Google e WhatsApp em ordem + catálogo de encomendas de fim de ano",
         gancho="Natal e Ano-Novo trazem encomenda de torta, chester, panetone e ceia. Com cardápio e prazo prontos no WhatsApp, nenhuma encomenda se perde.",
@@ -85,7 +85,7 @@ SEG_INFO = {
 }
 
 
-def segmento(a):
+def _segmento(a):
     s = f'{a["categoria"]} {a["nome"]}'
     for k, rx in SEGS:
         if re.search(rx, a["categoria"], re.I):
@@ -94,6 +94,20 @@ def segmento(a):
         if re.search(rx, s, re.I):
             return k
     return "outro"
+
+
+def segmento(a):
+    k = _segmento(a)
+    if k != "restaurante":
+        return k
+    # categoria genérica ("Restaurante", "Lanchonete"): o horário de sábado decide entre almoço e pedido da tarde/noite
+    abre, fecha = a.get("sab_abre"), a.get("sab_fecha")
+    if fecha is not None and fecha <= 16:
+        return k
+    if (a.get("bloco") == "noite" or (abre is not None and abre >= 15) or re.search(dict(SEGS)["noite"], a["nome"], re.I)
+            or (re.search(r"fast-food|lanchonete", a["categoria"], re.I) and fecha is not None and fecha >= 21)):
+        return "noite"
+    return k
 
 
 def nome_limpo(n):
@@ -141,20 +155,49 @@ LAC = {
     "sem_dono": ("Perfil sem dono", "O Google mostra “Reivindicar esta empresa”: ninguém administra o perfil, responde avaliação ou corrige horário."),
     "sem_links": ("Sem site nem Instagram", "Quem acha no Google não tem link para o WhatsApp, o Instagram ou um site."),
     "sem_instagram": ("Instagram fora do Google", "O perfil tem link, mas o Instagram não aparece."),
+    "sem_horario": ("Sem horário no Google", "O perfil não mostra horário de funcionamento: no sábado, quem procura não sabe se está aberto."),
     "poucas_avaliacoes": ("Poucas avaliações", "Com menos de 30 avaliações, perde para o concorrente na busca e na confiança."),
 }
+# por que a abertura funciona, pela lacuna principal
+PORQUE = {
+    "sem_dono": "Assumir o perfil é grátis e o dono entende na hora: a conversa começa sem falar de preço.",
+    "sem_horario": "Horário é o que mais se procura no sábado; sem ele, o cliente vai para quem aparece como “Aberto agora”.",
+    "sem_links": "É a lacuna mais fácil de mostrar no celular: abram o perfil e procurem o botão do WhatsApp.",
+    "sem_instagram": "O dono já investe no Instagram; ligar ao Google é um ajuste rápido que ele vê na hora.",
+    "nota_baixa": "Nota abaixo de 4 afasta cliente novo; responder as avaliações e pedir avaliação no balcão é o que mais recupera.",
+    "poucas_avaliacoes": "Com poucas avaliações, perde no mapa para o vizinho; um QR code de avaliação no balcão muda isso em semanas.",
+    "nenhuma": "Perfil em ordem: o assunto passa a ser responder rápido no WhatsApp e trazer cliente novo.",
+}
+
+
+def lacuna_principal(a):
+    l = a["lacunas"]
+    if (a["nota"] or 5) < 4.0:
+        return "nota_baixa"
+    for k in ("sem_dono", "sem_horario", "sem_links", "sem_instagram", "poucas_avaliacoes"):
+        if k in l:
+            return k
+    return "nenhuma"
 
 
 def gancho_frase(a):
     base = f"Vi que vocês têm nota {nota_fmt(a['nota'])} com {num(a['avaliacoes'])} avaliações no Google"
     l = a["lacunas"]
-    if "sem_dono" in l:
+    k = lacuna_principal(a)
+    if k == "nota_baixa":
+        return (f"Vi que vocês têm {num(a['avaliacoes'])} avaliações no Google, mas a nota está em {nota_fmt(a['nota'])}. "
+                "Quem cuida das avaliações aqui?")
+    if k == "sem_dono":
+        if "sem_horario" in l:
+            return base + ", mas o perfil está sem dono e nem mostra o horário: quem procura no sábado não sabe se vocês estão abertos."
         return base + ", mas o perfil está sem dono: qualquer pessoa pode mudar as informações."
-    if "sem_links" in l:
+    if k == "sem_horario":
+        return base + ", mas o perfil não mostra o horário: quem procura no sábado não sabe se vocês estão abertos."
+    if k == "sem_links":
         return base + ", mas quem acha vocês lá não tem link para o WhatsApp nem para o Instagram."
-    if "sem_instagram" in l:
+    if k == "sem_instagram":
         return base + ", mas o Instagram de vocês não aparece no perfil."
-    if "poucas_avaliacoes" in l:
+    if k == "poucas_avaliacoes":
         return f"Vi que vocês têm nota {nota_fmt(a['nota'])}, mas só {a['avaliacoes']} avaliações no Google: dá para passar os concorrentes daqui."
     return base + ". O perfil está bem cuidado. Quem responde o WhatsApp de vocês?"
 
@@ -164,16 +207,18 @@ def motivos(a, aval_ind, extra, cn):
     av = a["avaliacoes"]
     pct = round(100 * bisect.bisect_left(aval_ind, av) / len(aval_ind))
     if av >= 100:
-        m.append(f"Tem {num(av)} avaliações, mais que {pct}% dos {len(aval_ind)} comércios independentes analisados na área.")
+        m.append(f"Tem {num(av)} avaliações (nota {nota_fmt(a['nota'])}), mais que {pct}% dos {len(aval_ind)} comércios independentes analisados na área.")
     elif av >= 30 and pct >= 60:
         m.append(f"Nota {nota_fmt(a['nota'])} com {av} avaliações, mais que {pct}% dos comércios analisados na área.")
     elif av >= 30:
         m.append(f"Nota {nota_fmt(a['nota'])} com {av} avaliações: clientela fiel e ainda pouca vitrine.")
     else:
         m.append(f"Nota {nota_fmt(a['nota'])} com só {av} avaliações: serviço bem avaliado e pouca vitrine.")
-    for k in a["lacunas"]:
-        if k != "poucas_avaliacoes":
-            m.append(LAC[k][1]); break
+    lac = [k for k in a["lacunas"] if k != "poucas_avaliacoes"]
+    if lac:
+        m.append(LAC[lac[0]][1])
+    if len(lac) > 1 and lac[1] == "sem_horario":
+        m.append("Também não mostra o horário de funcionamento no Google.")
     if extra.get("falta_telefone"):
         m.append("O perfil não tem nem telefone.")
     elif av >= 30 and extra.get("respostas_dono", 0) == 0 and "sem_dono" not in a["lacunas"]:
@@ -196,6 +241,8 @@ def mes_ano(d):
 
 doc = {}
 for area, v in R.items():
+    if area == "blocos_dia":
+        continue
     aval = sorted(v["aval_ind"])
     itens = []
     for grupo in ("rota", "reserva", "fora"):
@@ -220,18 +267,22 @@ for area, v in R.items():
                 "fotos": f.get("fotos"), "topicos": [t for t in f.get("topicos", []) if len(t[0]) >= 3 and t[1] >= 3 and t[0].lower() not in ("nota",)][:4],
                 "citacao": (f.get("citacoes") or [None])[0], "img": f.get("img"), "fachada": fa.get("img"),
                 "pontos": a["pontos"], "score": a["score"], "motivos": motivos(a, aval, f, cn),
-                "gancho_frase": gancho_frase(a), "cnpj": ({"inicio": mes_ano(cn["inicio"]), "ano": int(cn["inicio"][:4]), "mei": cn["mei"],
+                "gancho_frase": gancho_frase(a), "porque": PORQUE[lacuna_principal(a)],
+                "bloco_rota": a.get("bloco_rota"), "eta_min": a.get("eta_min"), "horario_iv": a.get("iv"),
+                "pos_txt": f"{a['rank']}º de {v['total_candidatos']}", "cnpj": ({"inicio": mes_ano(cn["inicio"]), "ano": int(cn["inicio"][:4]), "mei": cn["mei"],
                                                            "cnae": cn["cnae_desc"]} if cn else None),
                 "instagram": a["instagram"], "site_proprio": a["site_proprio"],
             }
             itens.append(e)
     doc[area] = {"titulo": v["titulo"], "centro": v["centro"], "janela": v["janela"], "dist_km": v["dist_km"],
+                 "blocos": v["blocos"], "min_av": v.get("min_av"), "n_20mais": v.get("n_20mais"), "n_aval_ind": len(aval),
                  "fim": eta_fmt(v["fim_min"]), "itens": itens, "n_independentes": v["n_independentes"],
                  "total_candidatos": v["total_candidatos"], "pontos_ind": v["pontos_ind"]}
 CURTO = {'padaria': 'Natal e Ano-Novo trazem encomenda de torta, chester e ceia. Com cardápio e prazo no WhatsApp, nenhuma encomenda se perde.', 'noite': 'Pedido pelo app de entrega paga comissão. Pedido direto no WhatsApp, com cardápio e resposta automática, fica com a margem inteira.', 'beleza': 'Sábado é o dia mais cheio: sejam rápidos. A dor é o horário vazio de terça e quarta e o cliente que falta sem avisar.', 'academia': 'Janeiro é mês de matrícula. Quem começa em dezembro, com pré-matrícula e plano de verão, sai na frente.', 'otica': 'Dezembro tem 13º e procura por óculos de sol. Quem busca “ótica perto de mim” escolhe pelas fotos e avaliações.', 'saude': 'Paciente marca com quem responde primeiro. Mensagem da noite ou do domingo espera até o dia seguinte.', 'restaurante': 'Almoço vive de cliente do bairro. Cardápio do dia no WhatsApp e no Google traz o cliente antes do meio-dia.', 'celular': 'Conserto começa com “quanto fica a tela?”. Quem responde o orçamento na hora fecha o serviço.', 'construcao': 'O cliente manda a lista ou a foto da peça e quer preço rápido. Quem responde primeiro leva o pedido.', 'pet': 'Vacina, vermífugo e banho são receita recorrente que hoje depende da memória do dono do animal.', 'estetica': 'Fim de ano é época de procedimento para festa e férias. Quem não responde na hora perde a cliente.', 'mercado': 'Ofertas da semana no WhatsApp e pedido para entrega fazem o cliente do bairro voltar mais vezes.', 'varejo': 'Dezembro é mês de presente. Catálogo no WhatsApp e no Instagram vende para quem não pode ir até a loja.', 'outro': 'Quem procura no Google decide pelas fotos, pelas avaliações e pela facilidade de chamar no WhatsApp.'}
 for _k, _v in SEG_INFO.items():
     _v["gancho_c"] = CURTO[_k]
 doc["segmentos"] = SEG_INFO
+doc["blocos_dia"] = R["blocos_dia"]
 json.dump(doc, open(out_p, "w"), ensure_ascii=False)
 for area in ("pedro", "atheneu"):
     its = doc[area]["itens"]

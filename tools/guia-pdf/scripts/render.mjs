@@ -20,6 +20,20 @@ if (modo === 'measure') {
   if (shot) await page.screenshot({ path: shot, fullPage: true });
   console.log(Object.keys(alt).length, 'medidas');
 } else {
+  // avisa quando o conteúdo passa da área útil da página (vertical ou horizontal)
+  const sobra = await page.evaluate(() => {
+    const mm = 96 / 25.4; const r = [];
+    document.querySelectorAll('section.page').forEach((pg, i) => {
+      const inn = pg.querySelector('.inner'); if (!inn) return;
+      const lim = inn.getBoundingClientRect();
+      let fundo = lim.top, dir = lim.left;
+      inn.querySelectorAll('*').forEach(el => { if (el.closest('svg') && el.tagName.toLowerCase() !== 'svg') return; const b = el.getBoundingClientRect(); if (b.height) { fundo = Math.max(fundo, b.bottom); dir = Math.max(dir, b.right); } });
+      const v = (fundo - lim.bottom) / mm, h = (dir - lim.right) / mm;
+      if (v > 0.5 || h > 0.5) r.push(`p.${i + 1}: ${v > 0.5 ? 'passa ' + v.toFixed(1) + ' mm embaixo ' : ''}${h > 0.5 ? 'passa ' + h.toFixed(1) + ' mm à direita' : ''}`);
+    });
+    return r;
+  });
+  if (sobra.length) console.log('ATENÇÃO, conteúdo fora da página:\n  ' + sobra.join('\n  '));
   await page.pdf({ path: out, preferCSSPageSize: true, printBackground: true });
   console.log('pdf ok');
 }

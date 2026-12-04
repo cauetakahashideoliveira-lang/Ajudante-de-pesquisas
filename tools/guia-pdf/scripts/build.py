@@ -40,22 +40,60 @@ def recorte(src, nome, w, h, q=80):
     return "img/" + nome
 
 
-PESSOAS = ("Gracie Barra", "Atrium Brazilian", "Melotintas", "Shirley Cabeleireira")  # foto principal mostra pessoas: usar fachada
+# foto principal com rosto de pessoas, ou que mostra só um produto: usar a fachada (Street View) quando houver.
+# Trechos de nome desses lugares, uma linha cada.
+# A lista tem nomes de comércios, então mora na pasta de dados, fora do repositório.
+_PF = f"{BASE}/data/prefere_fachada.txt"
+PREFERE_FACHADA = tuple(l.strip() for l in open(_PF, encoding="utf-8") if l.strip()) if os.path.exists(_PF) else ()
+# lugares sem foto utilizável (só foto de pessoas e nenhuma fachada): a ficha usa as iniciais
+_SF = f"{BASE}/data/sem_foto.txt"
+SEM_FOTO = tuple(l.strip() for l in open(_SF, encoding="utf-8") if l.strip()) if os.path.exists(_SF) else ()
+
+
+def _abs(p):
+    return p if p.startswith("/") else f"{SCR}/{p}"
+
+
+def placeholder(nome, w, h, suf):
+    from PIL import ImageDraw, ImageFont
+    import hashlib
+    dst = f"{OUT}/img/ph_{hashlib.sha1(nome.encode()).hexdigest()[:10]}_{suf}.jpg"
+    if not os.path.exists(dst):
+        im = Image.new("RGB", (w, h), (236, 232, 222))
+        d = ImageDraw.Draw(im)
+        ini = "".join(p[0] for p in re.findall(r"[A-Za-zÀ-ú]+", nome)[:2]).upper()
+        f = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf", int(h * .36))
+        tw = d.textlength(ini, font=f)
+        d.text(((w - tw) / 2, h * .28), ini, fill=(150, 144, 132), font=f)
+        im.save(dst, quality=85)
+    return "img/" + os.path.basename(dst)
+
+
+def troca(it):
+    """(foto principal, foto lateral, rótulo da lateral)"""
+    if any(p in it["nome"] for p in SEM_FOTO):
+        return None, None, None
+    if any(p in it["nome"] for p in PREFERE_FACHADA) and it.get("fachada"):
+        return it["fachada"], it.get("img"), "Foto do perfil"
+    if not it.get("img"):
+        return it.get("fachada"), None, None
+    return it["img"], it.get("fachada"), "Fachada"
 
 
 def foto(it, w, h, suf):
-    src = it["img"]
-    if any(p in it["nome"] for p in PESSOAS) and it.get("fachada"):
-        src = it["fachada"]
-    src = src if src.startswith("/") else f"{SCR}/{src}"
+    src = troca(it)[0]
+    if not src:
+        return placeholder(it["nome"], w, h, suf)
+    src = _abs(src)
     return recorte(src, os.path.basename(src).split(".")[0] + f"_{suf}.jpg", w, h)
 
 
 def fachada(it):
-    if not it.get("fachada"):
-        return None
-    src = it["fachada"] if it["fachada"].startswith("/") else f"{SCR}/{it['fachada']}"
-    return recorte(src, os.path.basename(src).split(".")[0] + "_f.jpg", 360, 166)
+    src, rot = troca(it)[1], troca(it)[2]
+    if not src:
+        return None, None
+    src = _abs(src)
+    return recorte(src, os.path.basename(src).split(".")[0] + "_f.jpg", 360, 166), rot
 
 
 # ---------- QR ----------
@@ -78,7 +116,8 @@ def qr(url, cor="#1a1a1a"):
 
 
 # ---------- peças de texto ----------
-LAC_CHIP = {"sem_dono": "Perfil sem dono", "sem_links": "Sem site nem Instagram", "sem_instagram": "Instagram fora do perfil", "poucas_avaliacoes": "Poucas avaliações"}
+LAC_CHIP = {"sem_dono": "Perfil sem dono", "sem_links": "Sem site nem Instagram", "sem_instagram": "Instagram fora do perfil",
+            "sem_horario": "Sem horário no Google", "poucas_avaliacoes": "Poucas avaliações"}
 
 
 def chips(it, mini=False):
@@ -100,7 +139,7 @@ def meta(it, cat=True):
     p = [f'<span class="star">★ {E(it["nota_txt"])}</span>', f'<span>{E(it["aval_txt"])} avaliações</span>']
     if cat:
         p.append(f'<span>{E(it["categoria"])}</span>')
-    sab = "horário não informado" if it["sab"] == "não informado" else it["sab"]
+    sab = "horário não está no Google" if it["sab"] == "não informado" else it["sab"]
     p.append(f'<span>Sáb. {E(sab)}</span>')
     return '<div class="c-meta">' + "".join(p) + "</div>"
 
@@ -123,13 +162,24 @@ def receita(it):
 
 
 def rotulo_eb(it, area):
-    seg = SEG[it["seg"]]["rotulo"]
-    p = [f'<span class="cls"><i></i>Alvo {it["classe"]}</span>', f"<span>{E(seg)}</span>"]
+    p = [f'<span class="cls"><i></i>Alvo {it["classe"]}</span>']
     if it.get("eta"):
         p.append(f"<span>chegada ≈ {it['eta']}</span>")
     if it.get("dist_ant_m"):
         p.append(f"<span>+{it['dist_ant_m']} m a pé</span>")
     return '<div class="c-eb">' + "".join(p) + "</div>"
+
+
+def nome_exib(it):
+    """Nome como na fachada: sem a lista de palavras-chave entre parênteses que alguns perfis do Google acrescentam."""
+    n = it["nome"]
+    if len(n) > 36 and "(" in n:
+        n = n.split("(")[0].strip(" -–")
+    return n
+
+
+def nota_txt(x):
+    return f"{x:.1f}".replace(".", ",")
 
 
 def corta(txt, n):
@@ -138,25 +188,25 @@ def corta(txt, n):
     return txt[:n].rsplit(" ", 1)[0].rstrip(",;:.") + "…"
 
 
-def topicos(it, n=3):
+def topicos(it, n=2):
     t = " · ".join(f"{E(a)} ({b})" for a, b in it["topicos"][:n])
     return f'<span class="c-top3"><b>Mais citado nas avaliações:</b> {t}</span>' if t else ""
 
 
 def ficha_A(it, area):
     sg = SEG[it["seg"]]
-    fa = fachada(it)
+    fa, fa_rot = fachada(it)
     sub = f'<span class="c-subn">{E(it["sub"])}</span>' if it["sub"] else ""
     motivos = "".join(f"<li>{E(m)}</li>" for m in it["motivos"][:3])
-    cita = f'<div class="c-cita">Nas avaliações: “{E(corta(it["citacao"], 88))}”</div>' if it.get("citacao") else ""
+    pq = f'<div class="c-pq"><b>Por que funciona.</b> {E(it["porque"])}</div>' if it.get("porque") else ""
     rf = receita(it)
-    fach = f'<div class="c-fach"><img src="{fa}"><span>Fachada</span></div>' if fa else ""
+    fach = f'<div class="c-fach"><img src="{fa}"><span>{fa_rot}</span></div>' if fa else ""
     return f'''<article class="card A" data-id="{it['area']}-{it['rank']}">
   <div class="c-top">
     <div class="c-media"><img class="c-foto" src="{foto(it, 480, 360, 'a')}"><div class="c-seq">{it['seq']:02d}</div></div>
     <div class="c-head">
       {rotulo_eb(it, area)}
-      <h3 class="c-nome"><a href="{E(it['link'])}">{E(it['nome'])}</a></h3>{sub}
+      <h3 class="c-nome"><a href="{E(it['link'])}">{E(nome_exib(it))}</a></h3>{sub}
       {meta(it)}
       {chips(it)}
       <div class="c-end">{E(it['endereco'])}{(' · ' + rf) if rf else ''}</div>
@@ -165,14 +215,14 @@ def ficha_A(it, area):
   </div>
   <div class="c-cols3">
     <div class="c-why"><div class="c-h4">Por que está na lista</div><ul>{motivos}</ul></div>
-    <div class="c-open"><div class="c-h4">Abra assim</div><div class="q">“{E(it['gancho_frase'])}”</div>{cita}</div>
+    <div class="c-open"><div class="c-h4">Abra assim</div><div class="q">“{E(it['gancho_frase'])}”</div>{pq}</div>
     <div class="c-how"><div class="c-h4">Diga e pergunte</div>
       <p><b>Gancho.</b> {E(sg['gancho_c'])}</p>
       <p><b>Oferta.</b> {E(sg['oferta'])}.</p>
       <p><b>Pergunte.</b> {E(sg['pergunta'])}</p>
     </div>
   </div>
-  <div class="c-foot"><span class="c-h4" style="margin:0">Pontuação</span>{meters(it)}{topicos(it)}</div>
+  <div class="c-foot"><span class="c-h4" style="margin:0">Nota {nota_txt(it['score'])} · {it['pos_txt']}</span>{meters(it)}{topicos(it)}</div>
 </article>'''
 
 
@@ -185,7 +235,7 @@ def ficha_B(it, area):
   <div class="c-bb">
     <div>
       {rotulo_eb(it, area)}
-      <h3 class="c-nome"><a href="{E(it['link'])}">{E(it['nome'])}</a></h3>
+      <h3 class="c-nome"><a href="{E(it['link'])}">{E(nome_exib(it))}</a></h3>
       {meta(it)}
       {chips(it, True)}
       <div class="c-end">{E(it['endereco'])}{(' · ' + rf) if rf else ''}</div>
@@ -202,13 +252,14 @@ def ficha_B(it, area):
 
 def mini(it):
     if it["grupo"] == "reserva":
-        onde = f"Perto da parada {it['perto_de']:02d} · {it['perto_m']} m"
+        pm = it["perto_m"]
+        onde = f"Perto da parada {it['perto_de']:02d} · {pm} m" if pm < 1000 else f"A {pm / 1000:.1f} km da parada {it['perto_de']:02d}".replace(".", ",")
     else:
         onde = f"{AREA[it['area']]['curto']}: {it['motivo_fora']}"
     m = it["motivos"][1] if len(it["motivos"]) > 1 else it["motivos"][0]
     return f'''<div class="m" data-id="{it['area']}-{it['rank']}"><img src="{foto(it, 220, 220, 'm')}">
   <div><div class="eyebrow" style="font-size:5.8pt">Alvo {it['classe']} · {E(SEG[it['seg']]['rotulo'])}</div>
-  <div class="n"><a href="{E(it['link'])}">{E(it['nome'])}</a></div>
+  <div class="n"><a href="{E(it['link'])}">{E(nome_exib(it))}</a></div>
   <div class="mt">★ {E(it['nota_txt'])} · {E(it['aval_txt'])} aval. · Sáb. {E(it['sab'])}<br>{E(onde)} · <a href="{E(it['link'])}" style="text-decoration:underline">Maps ↗</a></div>
   {chips(it, True)}<div class="why">{E(m)}</div></div></div>'''
 

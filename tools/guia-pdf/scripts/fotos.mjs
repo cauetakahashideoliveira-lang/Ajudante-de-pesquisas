@@ -3,6 +3,7 @@
 import { createRequire } from 'node:module';
 import { readFileSync, appendFileSync, existsSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
 const require = createRequire(import.meta.url);
 let pw; try { pw = require('playwright'); } catch { pw = require(require('node:child_process').execSync('npm root -g').toString().trim() + '/playwright'); }
 const [inp, out, imgDir, parS] = process.argv.slice(2);
@@ -58,6 +59,10 @@ async function one(ctx, page, r) {
         const ext = ct.includes('png') ? 'png' : ct.includes('webp') ? 'webp' : 'jpg';
         img = `${imgDir}/${id(r.url)}.${ext}`;
         writeFileSync(img, await resp.body());
+      } else {
+        // em 4/12/2026 as fotos novas (lh3.../grass-cs/...) recusavam o download pelo contexto do navegador; o curl baixa
+        const dst = `${imgDir}/${id(r.url)}.jpg`;
+        try { execFileSync('curl', ['-sfL', '-m', '40', '-A', 'Mozilla/5.0 (X11; Linux x86_64) Chrome/130.0.0.0 Safari/537.36', '-o', dst, u]); img = dst; } catch {}
       }
     }
     return { ...r, ...d, img };

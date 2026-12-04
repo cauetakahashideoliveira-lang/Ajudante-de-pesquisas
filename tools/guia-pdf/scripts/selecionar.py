@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Seleciona os 50 melhores alvos de cada área (mesma pontuação de pesquisas/2026-12-04-prospeccao-alvos.py)
-e guarda os componentes da nota para explicar a escolha no PDF.
+"""Seleciona os 50 melhores alvos de cada área e guarda os componentes da nota para explicar a escolha no PDF.
+Entram só negócios independentes com 20+ avaliações no Google (clientela comprovada) que abrem no sábado.
+Nota = clientela (avaliações e nota) + lacunas no perfil do Google + segmento.
 Uso: python3 -I selecionar.py <pasta_scratch> <saida.json> <saida_urls.jsonl>"""
 import json, math, re, sys, collections
 
@@ -13,7 +14,10 @@ REDES = re.compile(r"subway|mc ?donald|burger king|bob'?s|habib|cacau show|botic
                    r"ultrafarma|chiquinho|kopenhagen|oakberry|fast escova|americanas|magazine|casas bahia|caixa econ|banco|lot[ée]rica|correios|"
                    r"esta[çc][ãa]o cidadania|prefeitura|municipal|estadual|igreja|assembl[ée]ia|cmei|ubs|cais |sesc|senac|sebrae|detran|vapt|"
                    r"smart ?fit|selfit|bluefit|bretas|assa[ií]|atacad[ãa]o|tatico|super vi|pinheiro supermercado|ipiranga|shell|petrobras|"
-                   r"posto |o boticario|jequiti|avon|claro|vivo|tim |oi |milky moo|4 ?life|portal supermercado|chiquinho sorvetes|spoleto|giraffas|china in box|domino|cheirin bao|jo[ãa]o de barro|hope |track ?& ?field", re.I)
+                   r"unidade \d|filial|posto |o boticario|jequiti|avon|claro|vivo|tim |oi |milky moo|4 ?life|portal supermercado|chiquinho sorvetes|spoleto|giraffas|china in box|domino|cheirin bao|jo[ãa]o de barro|hope |track ?& ?field", re.I)
+# categorias que não são comércio de bairro para esta oferta
+EXCLUI_CAT = re.compile(r"operadora|provedor|apartamento|condom[íi]nio|centro comercial|shopping|^hospital$|igreja|banco|lot[ée]rica|correios", re.I)
+MIN_AV = 20
 PRIO = [
     (3, r"est[ée]tic|depila|odont|dentist|cl[ií]nica|fisioter|nutri|psic|[óo]tica|academia|pilates|crossfit|veterin|imobili|autoescola|escola|curso|ingl[eê]s"),
     (2, r"sal[ãa]o|barbear|cabeleir|manicure|unha|sobrancel|c[ií]lio|pet|restaurante|hamburg|pizzar|a[çc]a[ií]|lanchonete|confeit|doce|padaria|panific|"
@@ -68,20 +72,23 @@ for key, titulo, path, clat, clng in AREAS:
         r = json.loads(l)
         if not r.get("erro"):
             rows[r["url"]] = r
-    ind = [r for r in rows.values() if not REDES.search(r["nome"])]
+    ind = [r for r in rows.values() if not REDES.search(r["nome"]) and not EXCLUI_CAT.search(r.get("categoria") or "")]
     alvos = []
     for r in ind:
         av = r.get("avaliacoes") or 0
-        if av < 8:
+        if av < MIN_AV:
             continue
         ab, fe = faixa_sabado(r.get("horarios"))
         if ab == "fechado":
             continue
         sem_link = not r.get("site") and not r.get("social")
         dem_av = min(av, 400) / 400 * 3
-        dem_nota = 0.5 if (r.get("nota") or 0) >= 4.5 else 0
+        nota = r.get("nota") or 0
+        dem_nota = 0.5 if nota >= 4.5 else (-0.6 if nota < 4.0 else 0)
         pen = -1.5 if av > 1500 else 0
-        lac = (1.2 if r.get("nao_reivindicado") else 0) + (1.0 if sem_link else 0) + (0.5 if r.get("site") and not instagram(r) else 0)
+        sem_hora = not (r.get("horarios") or "").strip()
+        lac = ((1.2 if r.get("nao_reivindicado") else 0) + (1.0 if sem_link else 0) + (0.5 if r.get("site") and not instagram(r) else 0)
+               + (0.4 if sem_hora else 0))
         seg = prioridade(r.get("categoria")) * 0.8
         score = dem_av + dem_nota + pen + lac + seg
         noturno = re.search(r"pizzar|hamburg|espetinho|lanchonete|bar\b|pastel|churrasc|petiscaria|lanches", (r.get("categoria") or "") + " " + r["nome"], re.I)
@@ -93,6 +100,8 @@ for key, titulo, path, clat, clng in AREAS:
             lacunas.append("sem_links")
         elif not instagram(r):
             lacunas.append("sem_instagram")
+        if sem_hora:
+            lacunas.append("sem_horario")
         if av < 30:
             lacunas.append("poucas_avaliacoes")
         alvos.append({
@@ -114,6 +123,7 @@ for key, titulo, path, clat, clng in AREAS:
         urls.append({"area": key, "url": a["url"], "nome": a["nome"]})
     res[key] = {"titulo": titulo, "centro": [clat, clng], "alvos": top, "total_candidatos": len(alvos), "n_independentes": len(ind),
                 "aval_ind": sorted((r.get("avaliacoes") or 0) for r in ind if (r.get("avaliacoes") or 0) >= 8),
+                "min_av": MIN_AV, "n_20mais": sum(1 for r in ind if (r.get("avaliacoes") or 0) >= MIN_AV),
                 "pontos_ind": [[r["lat"], r["lng"]] for r in ind]}
     c = collections.Counter((a["classe"], a["bloco"], a["fecha_cedo"]) for a in top)
     print(key, len(alvos), "candidatos;", dict(c))

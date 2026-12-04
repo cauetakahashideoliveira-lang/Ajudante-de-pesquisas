@@ -19,8 +19,12 @@ Este repositório é o assistente de pesquisa na internet do usuário: tirar dú
    (usa o Playwright + Chromium já instalados; não rodar `playwright install`).
 5. **Playwright MCP oficial (Microsoft)**: configurado em `.mcp.json` (`@playwright/mcp`, headless, `--no-sandbox`, Chromium em `/opt/pw-browsers/chromium`). Em sessões novas aparece como `mcp__playwright__*` depois de aprovado; use para navegação com vários passos. Se não carregar, o item 4 cobre o mesmo.
 6. **Subagentes**: para frentes independentes, dar a cada um uma pergunta distinta e pedir relatório curto com links; conferir pessoalmente os finalistas.
+7. **Google Maps (comércio local)**: `node tools/maps.mjs --out arq.jsonl --at lat,lng,16 "busca 1" "busca 2"` lista nota, avaliações, categoria e endereço (até ~60–80 por busca); `--details arq.jsonl --out det.jsonl --par 3` abre cada lugar (site, Instagram, telefone, horários, "Reivindicar esta empresa"). Mais de ~8 navegadores juntos estoura a memória.
+8. **Base de CNPJ da Receita** (empresas por bairro/CNAE): `python3 tools/cnpj_baixar.py <pasta> AAAA-MM Estabelecimentos0.zip ... Simples.zip` (WebDAV público, ~10 MB/s; Estabelecimentos ≈ 5,4 GB). Filtrar cidade com `unzip -p arq.zip | grep -a '"GO";"9373";'` (Goiânia 9373, Aparecida 9227; códigos em Municipios.zip). Exemplo de análise: `pesquisas/2026-12-04-prospeccao-analise-cnpj.py`.
 
 ## Acesso conhecido
+- Rede do ambiente "Ajudante-de-pesquisas": liberada para qualquer domínio desde 03/12/2026, a pedido do usuário. Se um host voltar a dar 403 do proxy, conferir com `get_environment`.
+- Este repositório é **público**: listas com nomes, telefones ou dados de terceiros ficam fora dele (entregar ao usuário como arquivo).
 - Abrem direto: kabum.com.br, amazon.com.br, mercadolivre.com.br, lenovo.com/br, psref.lenovo.com, dell.com/pt-br, br.store.asus.com, samsung.com/br, fastshop.com.br, zoom.com.br, buscape.com.br.
 - Devolvem 403 ao curl (tentar `tools/browse.mjs`/WebFetch; se persistir, usar outra fonte): magazineluiza, casasbahia, pichau, terabyteshop, pelando. notebookcheck.net abre com `tools/browse.mjs`. Mercado Livre pede verificação de conta.
 - Também abrem com `tools/browse.mjs`: loja Acer (br-store.acer.com), Avell, Vaio (br.vaio.com), Fast Shop, Dell, Samsung, Zoom e Buscapé (ofertas por código; histórico só quando o produto tem página própria).

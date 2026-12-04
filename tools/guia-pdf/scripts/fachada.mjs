@@ -63,11 +63,20 @@ async function one(ctx, page, r) {
     return { ...r, ...d, img };
   } catch (e) { return { ...r, erro: e.message.split('\n')[0] }; }
 }
+const novo = () => b.newContext({ locale: 'pt-BR', timezoneId: 'America/Sao_Paulo', viewport: { width: 1366, height: 900 },
+  userAgent: 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36' });
 await Promise.all(Array.from({ length: par }, async () => {
-  const ctx = await b.newContext({ locale: 'pt-BR', timezoneId: 'America/Sao_Paulo', viewport: { width: 1366, height: 900 },
-    userAgent: 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36' });
-  const page = await ctx.newPage();
-  while (i < todo.length) { const r = todo[i++]; appendFileSync(out, JSON.stringify(await one(ctx, page, r)) + '\n'); if (i % 10 === 0) console.error(`  ${i}/${todo.length}`); }
+  // o Maps acumula memória na mesma aba: contexto novo a cada 20 lugares e depois de falha (com uma nova tentativa)
+  let ctx = await novo(), page = await ctx.newPage(), usados = 0;
+  const renova = async () => { await ctx.close().catch(() => {}); ctx = await novo(); page = await ctx.newPage(); usados = 0; };
+  while (i < todo.length) {
+    const r = todo[i++];
+    if (usados >= 20) await renova();
+    let d = await one(ctx, page, r); usados++;
+    if (d.erro) { await renova(); d = await one(ctx, page, r); usados++; }
+    appendFileSync(out, JSON.stringify(d) + '\n');
+    if (i % 10 === 0) console.error(`  ${i}/${todo.length}`);
+  }
   await ctx.close();
 }));
 await b.close();

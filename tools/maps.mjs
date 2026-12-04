@@ -38,7 +38,8 @@ async function listQuery(page, q) {
     const n = await page.locator('div[role=feed] div[role=article]').count();
     const end = await page.getByText(/chegou ao final da lista/i).count();
     if (end || n >= max) break;
-    if (n === last) { if (++stable >= 4) break; } else stable = 0;
+    // ~10 s sem crescer = fim da lista (com 4 tentativas, várias buscas paravam em ~34 resultados)
+    if (n === last) { if (++stable >= 8) break; } else stable = 0;
     last = n;
   }
   const rows = await page.evaluate(() => [...document.querySelectorAll('div[role=feed] div[role=article]')].map(card => {
@@ -87,13 +88,25 @@ async function placeDetails(page, r) {
 
 if (details) {
   const rows = readFileSync(details, 'utf8').trim().split('\n').map(l => JSON.parse(l));
-  const done = existsSync(out) ? new Set(readFileSync(out, 'utf8').trim().split('\n').filter(Boolean).map(l => JSON.parse(l).url)) : new Set();
+  // retomada: pula só os lugares já lidos sem erro (os que deram erro são tentados de novo)
+  const done = existsSync(out) ? new Set(readFileSync(out, 'utf8').trim().split('\n').filter(Boolean).map(l => JSON.parse(l))
+    .filter(r => !r.erro).map(r => r.url)) : new Set();
   const todo = rows.filter(r => !done.has(r.url));
   console.error(`detalhes: ${todo.length} lugares`);
   let i = 0;
   await Promise.all(Array.from({ length: par }, async () => {
-    const ctx = await newCtx(); const page = await ctx.newPage();
-    while (i < todo.length) { const r = todo[i++]; write(await placeDetails(page, r)); if (i % 20 === 0) console.error(`  ${i}/${todo.length}`); }
+    // o Maps acumula memória na mesma aba (passa de 2 GB e o sistema mata o navegador):
+    // abre um contexto novo a cada 25 lugares e depois de qualquer falha, e tenta de novo uma vez
+    let ctx = await newCtx(), page = await ctx.newPage(), usados = 0;
+    const renova = async () => { await ctx.close().catch(() => {}); ctx = await newCtx(); page = await ctx.newPage(); usados = 0; };
+    while (i < todo.length) {
+      const r = todo[i++];
+      if (usados >= 25) await renova();
+      let d = await placeDetails(page, r); usados++;
+      if (d.erro) { await renova(); d = await placeDetails(page, r); usados++; }
+      write(d);
+      if (i % 20 === 0) console.error(`  ${i}/${todo.length}`);
+    }
     await ctx.close();
   }));
 } else {
